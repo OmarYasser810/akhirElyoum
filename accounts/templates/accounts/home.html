@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Akhir Elyoum</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+               font-family: Arial, sans-serif; background: #f2f5f9; color: #172033; }
+        main { width: min(460px, calc(100% - 32px)); padding: 28px; box-sizing: border-box;
+               border-radius: 12px; background: white; box-shadow: 0 10px 30px #dbe2ea; }
+        h1 { margin-top: 0; }
+        nav { display: grid; gap: 12px; margin-top: 24px; }
+        a, button { display: block; padding: 12px; border: 0; border-radius: 6px;
+                    background: #3157d5; color: white; font-size: 16px;
+                    text-align: center; text-decoration: none; cursor: pointer; }
+        a.secondary { background: #e8edfb; color: #2444ae; }
+        form { margin: 0; }
+        button { width: 100%; background: #b52b32; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Akhir Elyoum</h1>
+    <p>Use these links to try the account pages.</p>
+    <nav>
+        {% if user.is_authenticated %}
+            <a href="{% url 'accounts_profile' %}">View profile</a>
+            <form method="post" action="{% url 'accounts_logout' %}">
+                {% csrf_token %}
+                <button type="submit">Logout</button>
+            </form>
+        {% else %}
+            <a href="{% url 'accounts_login' %}">Login</a>
+            <a class="secondary" href="{% url 'accounts_register' %}">Create account</a>
+        {% endif %}
+    </nav>
+</main>
+</body>
+</html>

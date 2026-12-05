@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if mode == "register" %}Register{% else %}Login{% endif %}</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+               font-family: Arial, sans-serif; background: #f2f5f9; color: #172033; }
+        .card { width: min(380px, calc(100% - 32px)); padding: 28px; box-sizing: border-box;
+                border-radius: 12px; background: white; box-shadow: 0 10px 30px #dbe2ea; }
+        h1 { margin-top: 0; }
+        label { display: block; margin: 14px 0 6px; font-weight: bold; }
+        input { width: 100%; padding: 11px; box-sizing: border-box;
+                border: 1px solid #bbc5d1; border-radius: 6px; }
+        select { width: 100%; padding: 11px; box-sizing: border-box;
+                 border: 1px solid #bbc5d1; border-radius: 6px; background: white; }
+        button { width: 100%; margin-top: 18px; padding: 12px; border: 0;
+                 border-radius: 6px; background: #3157d5; color: white; font-size: 16px; cursor: pointer; }
+        .error { padding: 10px; border-radius: 6px; background: #ffe8e8; color: #9f1d1d; }
+        .switch { text-align: center; margin-top: 18px; }
+        a { color: #3157d5; }
+    </style>
+</head>
+<body>
+<main class="card">
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+    {% if mode == "register" %}
+        <h1>Create account</h1>
+        <form method="post">
+            {% csrf_token %}
+            <label for="full_name">Full name</label>
+            <input id="full_name" name="full_name" maxlength="120">
+
+            <label for="role">I am registering as</label>
+            <select id="role" name="role" required>
+                <option value="buyer" {% if selected_role == "buyer" %}selected{% endif %}>Buyer</option>
+                <option value="merchant" {% if selected_role == "merchant" %}selected{% endif %}>Merchant</option>
+            </select>
+
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" required>
+
+            <label for="phone">Phone</label>
+            <input id="phone" name="phone" maxlength="32" required>
+
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" required>
+
+            <label for="password_confirm">Confirm password</label>
+            <input id="password_confirm" name="password_confirm" type="password" required>
+
+            <button type="submit">Register</button>
+        </form>
+        <p class="switch">Already have an account? <a href="{% url 'accounts_login' %}">Login</a></p>
+    {% else %}
+        <h1>Login</h1>
+        <form method="post">
+            {% csrf_token %}
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" required>
+
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" required>
+
+            <button type="submit">Login</button>
+        </form>
+        <p class="switch">New here? <a href="{% url 'accounts_register' %}">Create an account</a></p>
+    {% endif %}
+</main>
+</body>
+</html>
