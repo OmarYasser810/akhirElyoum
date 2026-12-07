@@ -25,6 +25,9 @@
         <dt>Phone</dt><dd>{{ user.phone }}</dd>
         <dt>Role</dt><dd>{{ user.role }}</dd>
     </dl>
+    {% if user.role == "merchant" %}
+        <a href="{% url 'merchant_dashboard' %}">Manage products</a>
+    {% endif %}
     <a href="{% url 'account_update' %}">Edit profile</a>
     <a class="delete" href="{% url 'account_delete' %}">Delete account</a>
     <form method="post" action="{% url 'accounts_logout' %}">

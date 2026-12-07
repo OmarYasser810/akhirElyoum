@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if item %}Edit{% else %}Add{% endif %} product</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+               font-family: Arial, sans-serif; background: #f2f5f9; color: #172033; }
+        main { width: min(520px, calc(100% - 32px)); padding: 28px; box-sizing: border-box;
+               border-radius: 12px; background: white; box-shadow: 0 10px 30px #dbe2ea; }
+        label { display: block; margin: 14px 0 6px; font-weight: bold; }
+        input, select { width: 100%; padding: 11px; box-sizing: border-box;
+                        border: 1px solid #bbc5d1; border-radius: 6px; }
+        button { width: 100%; margin-top: 18px; padding: 12px; border: 0;
+                 border-radius: 6px; background: #3157d5; color: white; font-size: 16px; }
+        a { display: inline-block; margin-top: 16px; color: #3157d5; }
+        .errorlist { color: #9f1d1d; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>{% if item %}Edit{% else %}Add{% endif %} product</h1>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">Save product</button>
+    </form>
+    <a href="{% url 'merchant_dashboard' %}">Cancel</a>
+</main>
+</body>
+</html>
