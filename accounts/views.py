@@ -1,99 +1,143 @@
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth import authenticate, get_user_model, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.core.validators import validate_email
 from django.shortcuts import redirect, render
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 from .forms import ProfileUpdateForm
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
 def register_view(request):
-    if request.user.is_authenticated:
-        return redirect("accounts_profile")
+    email = request.data.get("email")
+    phone = request.data.get("phone")
+    full_name = request.data.get("full_name", "")
+    role = request.data.get("role")
+    password = request.data.get("password")
+    password_confirm = request.data.get("password_confirm")
 
-    if request.method == "POST":
-        email = request.POST.get("email", "").strip().lower()
-        phone = request.POST.get("phone", "").strip()
-        full_name = request.POST.get("full_name", "").strip()
-        role = request.POST.get("role", "")
-        password = request.POST.get("password", "")
-        password_confirm = request.POST.get("password_confirm", "")
+    if not isinstance(email, str) or not email.strip():
+        return Response(
+            {"detail": "Email is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        validate_email(email.strip())
+    except ValidationError:
+        return Response(
+            {"detail": "Enter a valid email address."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(phone, str) or not phone.strip():
+        return Response(
+            {"detail": "Phone is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(full_name, str):
+        return Response(
+            {"detail": "Full name must be a string."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if role not in (
+        get_user_model().Role.BUYER,
+        get_user_model().Role.MERCHANT,
+    ):
+        return Response(
+            {"detail": "Choose either Buyer or Merchant."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(password, str) or not password:
+        return Response(
+            {"detail": "Password is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(password_confirm, str) or password != password_confirm:
+        return Response(
+            {"detail": "Passwords do not match."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-        if role not in (
-            get_user_model().Role.BUYER,
-            get_user_model().Role.MERCHANT,
-        ):
-            return render(request, "accounts/auth.html", {
-                "mode": "register",
-                "error": "Choose either Buyer or Merchant.",
-                "selected_role": role,
-            })
+    try:
+        validate_password(password)
+    except ValidationError as exc:
+        return Response(
+            {"detail": " ".join(exc.messages)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-        if password != password_confirm:
-            return render(request, "accounts/auth.html", {
-                "mode": "register",
-                "error": "Passwords do not match.",
-                "selected_role": role,
-            })
-
-        try:
-            validate_password(password)
-        except ValidationError as exc:
-            return render(request, "accounts/auth.html", {
-                "mode": "register",
-                "error": " ".join(exc.messages),
-                "selected_role": role,
-            })
-
-        try:
+    try:
+        with transaction.atomic():
             user = get_user_model().objects.create_user(
-                email=email,
-                phone=phone,
+                email=email.strip().lower(),
+                phone=phone.strip(),
                 password=password,
-                full_name=full_name,
+                full_name=full_name.strip(),
                 role=role,
             )
-        except ValueError as exc:
-            return render(request, "accounts/auth.html", {
-                "mode": "register",
-                "error": str(exc),
-                "selected_role": role,
-            })
-        except IntegrityError:
-            return render(request, "accounts/auth.html", {
-                "mode": "register",
-                "error": "An account with this email or phone already exists.",
-                "selected_role": role,
-            })
+    except ValueError as exc:
+        return Response(
+            {"detail": str(exc)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    except IntegrityError:
+        return Response(
+            {"detail": "An account with this email or phone already exists."},
+            status=status.HTTP_409_CONFLICT,
+        )
 
-        login(request, user)
-        return redirect("accounts_profile")
-
-    return render(request, "accounts/auth.html", {
-        "mode": "register",
-        "selected_role": get_user_model().Role.BUYER,
-    })
+    return _token_response(user, status.HTTP_201_CREATED)
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
 def login_view(request):
-    if request.user.is_authenticated:
-        return redirect("accounts_profile")
+    email = request.data.get("email")
+    password = request.data.get("password")
 
-    if request.method == "POST":
-        email = request.POST.get("email", "").strip().lower()
-        password = request.POST.get("password", "")
-        user = authenticate(request, email=email, password=password)
+    if not isinstance(email, str) or not email.strip():
+        return Response(
+            {"detail": "Email is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not isinstance(password, str) or not password:
+        return Response(
+            {"detail": "Password is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-        if user is not None:
-            login(request, user)
-            return redirect("accounts_profile")
+    user = authenticate(
+        request,
+        email=email.strip().lower(),
+        password=password,
+    )
+    if user is None:
+        return Response(
+            {"detail": "Invalid email or password."},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
 
-        return render(request, "accounts/auth.html", {
-            "mode": "login",
-            "error": "Invalid email or password.",
-        })
+    return _token_response(user)
 
-    return render(request, "accounts/auth.html", {"mode": "login"})
+
+def _token_response(user, response_status=status.HTTP_200_OK):
+    refresh = RefreshToken.for_user(user)
+    return Response({
+        "refresh": str(refresh),
+        "access": str(refresh.access_token),
+        "user": {
+            "id": user.user_id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": user.role,
+        },
+    }, status=response_status)
 
 
 @login_required
