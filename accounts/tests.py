@@ -2,9 +2,11 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
 
 
-class AccountHtmlTests(TestCase):
+class AccountEndpointTests(TestCase):
     def setUp(self):
         self.password = "StrongTestPassword123!"
         self.user = get_user_model().objects.create_user(
@@ -14,13 +16,6 @@ class AccountHtmlTests(TestCase):
             full_name="Test User",
         )
 
-    def test_home_page_is_public_and_links_to_auth_pages(self):
-        response = self.client.get(reverse("home"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, reverse("accounts_login"))
-        self.assertContains(response, reverse("accounts_register"))
-
     def test_registration_only_accepts_post(self):
         response = self.client.get(reverse("accounts_register"))
 
@@ -29,7 +24,11 @@ class AccountHtmlTests(TestCase):
     def test_user_can_logout(self):
         self.client.force_login(self.user)
         response = self.client.post(reverse("accounts_logout"))
-        self.assertRedirects(response, reverse("accounts_login"))
+        self.assertRedirects(
+            response,
+            reverse("accounts_login"),
+            fetch_redirect_response=False,
+        )
 
     def test_login_returns_jwt_tokens_and_user_details(self):
         response = self.client.post(
@@ -60,6 +59,135 @@ class AccountHtmlTests(TestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"detail": "Invalid email or password."})
+
+    def test_buyer_can_view_own_profile(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.get(reverse("buyer_profile"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "user": {
+                    "id": self.user.user_id,
+                    "email": self.user.email,
+                    "full_name": self.user.full_name,
+                    "phone": self.user.phone,
+                    "role": self.user.role,
+                },
+            },
+        )
+        self.assertNotIn("password", response.json()["user"])
+
+    def test_buyer_can_update_own_profile(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.patch(
+            reverse("account_update"),
+            {"full_name": "Updated Buyer", "phone": "+15550000000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["full_name"], "Updated Buyer")
+        self.assertEqual(response.json()["user"]["phone"], "+15550000000")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.full_name, "Updated Buyer")
+        self.assertEqual(self.user.phone, "+15550000000")
+
+    def test_buyer_cannot_change_role_through_profile_update(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.patch(
+            reverse("account_update"),
+            {"role": "admin"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.role, get_user_model().Role.BUYER)
+
+    def test_account_update_api_requires_authentication(self):
+        response = APIClient().patch(
+            reverse("account_update"),
+            {"full_name": "Updated Buyer"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_buyer_profile_requires_authentication(self):
+        response = APIClient().get(reverse("buyer_profile"))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_buyer_can_deactivate_account_with_password(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.delete(
+            reverse("account_deactivate"),
+            {"password": self.password},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 204)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+
+    def test_buyer_cannot_deactivate_account_with_wrong_password(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.delete(
+            reverse("account_deactivate"),
+            {"password": "wrong-password"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "Password is incorrect."})
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+
+    def test_buyer_can_logout_and_revoke_refresh_token(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        refresh = RefreshToken.for_user(self.user)
+
+        response = client.post(
+            reverse("accounts_logout"),
+            {"refresh": str(refresh)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Logged out successfully."},
+        )
+        with self.assertRaises(TokenError):
+            RefreshToken(str(refresh))
+
+    def test_non_buyer_cannot_view_buyer_profile(self):
+        merchant = get_user_model().objects.create_user(
+            email="merchant@example.com",
+            phone="+30000000000",
+            password=self.password,
+            role=get_user_model().Role.MERCHANT,
+        )
+        client = APIClient()
+        client.force_authenticate(user=merchant)
+
+        response = client.get(reverse("buyer_profile"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json(), {"detail": "Buyer access required."})
 
     def test_registration_saves_selected_merchant_role(self):
         response = self.client.post(
@@ -149,69 +277,3 @@ class AccountHtmlTests(TestCase):
         self.assertFalse(
             get_user_model().objects.filter(email="new@example.com").exists()
         )
-
-    def test_authenticated_user_can_update_profile(self):
-        client = APIClient()
-        client.force_authenticate(user=self.user)
-
-        response = client.patch(
-            reverse("profile"),
-            {"full_name": "Updated User", "phone": "+15550000000"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.full_name, "Updated User")
-        self.assertEqual(self.user.phone, "+15550000000")
-
-    def test_user_can_update_profile_from_html_form(self):
-        self.client.force_login(self.user)
-
-        response = self.client.post(
-            reverse("account_update"),
-            {
-                "full_name": "Updated User",
-                "email": self.user.email,
-                "phone": "+15550000000",
-            },
-        )
-
-        self.assertRedirects(response, reverse("accounts_profile"))
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.full_name, "Updated User")
-        self.assertEqual(self.user.phone, "+15550000000")
-
-    def test_user_can_deactivate_account_from_html_form(self):
-        self.client.force_login(self.user)
-
-        response = self.client.post(
-            reverse("account_deactivate_page"),
-            {"password": "wrong-password"},
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Password is incorrect.")
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.is_active)
-
-        response = self.client.post(
-            reverse("account_deactivate_page"),
-            {"password": self.password},
-        )
-        self.assertRedirects(response, reverse("home"))
-        self.user.refresh_from_db()
-        self.assertFalse(self.user.is_active)
-
-    def test_authenticated_user_can_deactivate_account_with_password(self):
-        client = APIClient()
-        client.force_authenticate(user=self.user)
-
-        response = client.delete(
-            reverse("account_deactivate"),
-            {"password": self.password},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 204)
-        self.user.refresh_from_db()
-        self.assertFalse(self.user.is_active)

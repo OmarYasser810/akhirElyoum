@@ -1,85 +1,83 @@
 from django.contrib.auth import authenticate, get_user_model, logout
-from django.contrib.auth.decorators import login_required
-from django.contrib.auth.password_validation import validate_password
-from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.core.validators import validate_email
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
-from .forms import ProfileUpdateForm
+from .serializers import (
+    AccountDeactivationSerializer,
+    BuyerProfileResponseSerializer,
+    BuyerProfileUpdateSerializer,
+    LoginSerializer,
+    RefreshTokenSerializer,
+    RegisterSerializer,
+    TokenResponseSerializer,
+)
+
+
+def _buyer_profile_response(user):
+    return Response(BuyerProfileResponseSerializer({"user": user}).data)
+
+
+def _validation_error_response(serializer, *, detail_only=False):
+    errors = serializer.errors
+    if detail_only:
+        first_error = next(iter(errors.values()))
+        if isinstance(first_error, (list, tuple)):
+            first_error = first_error[0]
+        return Response(
+            {"detail": str(first_error)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if "detail" in errors:
+        detail = errors["detail"]
+        if isinstance(detail, (list, tuple)):
+            detail = detail[0]
+        return Response(
+            {"detail": str(detail)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _token_response(user, response_status=status.HTTP_200_OK):
+    refresh = RefreshToken.for_user(user)
+    data = {
+        "refresh": str(refresh),
+        "access": str(refresh.access_token),
+        "user": user,
+    }
+    return Response(
+        TokenResponseSerializer(data).data,
+        status=response_status,
+    )
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def register_view(request):
-    email = request.data.get("email")
-    phone = request.data.get("phone")
-    full_name = request.data.get("full_name", "")
-    role = request.data.get("role")
-    password = request.data.get("password")
-    password_confirm = request.data.get("password_confirm")
-
-    if not isinstance(email, str) or not email.strip():
-        return Response(
-            {"detail": "Email is required."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    try:
-        validate_email(email.strip())
-    except ValidationError:
-        return Response(
-            {"detail": "Enter a valid email address."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if not isinstance(phone, str) or not phone.strip():
-        return Response(
-            {"detail": "Phone is required."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if not isinstance(full_name, str):
-        return Response(
-            {"detail": "Full name must be a string."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if role not in (
-        get_user_model().Role.BUYER,
-        get_user_model().Role.MERCHANT,
-    ):
-        return Response(
-            {"detail": "Choose either Buyer or Merchant."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if not isinstance(password, str) or not password:
-        return Response(
-            {"detail": "Password is required."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if not isinstance(password_confirm, str) or password != password_confirm:
-        return Response(
-            {"detail": "Passwords do not match."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    try:
-        validate_password(password)
-    except ValidationError as exc:
-        return Response(
-            {"detail": " ".join(exc.messages)},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    serializer = RegisterSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _validation_error_response(serializer, detail_only=True)
+    data = serializer.validated_data
 
     try:
         with transaction.atomic():
             user = get_user_model().objects.create_user(
-                email=email.strip().lower(),
-                phone=phone.strip(),
-                password=password,
-                full_name=full_name.strip(),
-                role=role,
+                email=data["email"],
+                phone=data["phone"],
+                password=data["password"],
+                full_name=data["full_name"],
+                role=data["role"],
             )
     except ValueError as exc:
         return Response(
@@ -98,24 +96,15 @@ def register_view(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def login_view(request):
-    email = request.data.get("email")
-    password = request.data.get("password")
-
-    if not isinstance(email, str) or not email.strip():
-        return Response(
-            {"detail": "Email is required."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    if not isinstance(password, str) or not password:
-        return Response(
-            {"detail": "Password is required."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    serializer = LoginSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _validation_error_response(serializer, detail_only=True)
+    data = serializer.validated_data
 
     user = authenticate(
         request,
-        email=email.strip().lower(),
-        password=password,
+        email=data["email"],
+        password=data["password"],
     )
     if user is None:
         return Response(
@@ -126,58 +115,109 @@ def login_view(request):
     return _token_response(user)
 
 
-def _token_response(user, response_status=status.HTTP_200_OK):
-    refresh = RefreshToken.for_user(user)
-    return Response({
-        "refresh": str(refresh),
-        "access": str(refresh.access_token),
-        "user": {
-            "id": user.user_id,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role,
-        },
-    }, status=response_status)
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def buyer_profile_view(request):
+    user = request.user
+    if user.role != get_user_model().Role.BUYER:
+        return Response(
+            {"detail": "Buyer access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if request.method == "PATCH":
+        return _update_buyer_profile(user, request.data)
+
+    return _buyer_profile_response(user)
 
 
-@login_required
-def logout_view(request):
-    logout(request)
-    return redirect("accounts_login")
-
-
-@login_required
-def accounts_profile(request):
-    return render(request, "accounts/profile.html", {"user": request.user})
-
-
-@login_required
-def account_update(request):
-    form = ProfileUpdateForm(request.POST or None, instance=request.user)
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        return redirect("accounts_profile")
-    return render(request, "accounts/update.html", {"form": form})
-
-
-@login_required
-def account_delete(request):
-    error = ""
-    if request.method == "POST":
-        password = request.POST.get("password", "")
-        if request.user.check_password(password):
-            request.user.is_active = False
-            request.user.save(update_fields=["is_active"])
-            logout(request)
-            return redirect("home")
-        error = "Password is incorrect."
-
-    return render(
-        request,
-        "accounts/delete.html",
-        {"error": error},
+def _update_buyer_profile(user, data):
+    serializer = BuyerProfileUpdateSerializer(
+        user,
+        data=data,
+        partial=True,
     )
+    if not serializer.is_valid():
+        return _validation_error_response(serializer)
+    try:
+        with transaction.atomic():
+            serializer.save()
+    except IntegrityError:
+        return Response(
+            {"detail": "An account with this email or phone already exists."},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    return _buyer_profile_response(user)
 
 
-def home_view(request):
-    return render(request, "accounts/home.html")
+@api_view(["PATCH"])
+@permission_classes([IsAuthenticated])
+def account_update(request):
+    user = request.user
+    if user.role != get_user_model().Role.BUYER:
+        return Response(
+            {"detail": "Buyer access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return _update_buyer_profile(user, request.data)
+
+
+@api_view(["POST"])
+@authentication_classes([JWTAuthentication, SessionAuthentication])
+@permission_classes([IsAuthenticated])
+def logout_view(request):
+    if isinstance(request.successful_authenticator, SessionAuthentication):
+        logout(request)
+        return redirect("accounts_login")
+
+    user = request.user
+    if user.role != get_user_model().Role.BUYER:
+        return Response(
+            {"detail": "Buyer access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    serializer = RefreshTokenSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _validation_error_response(serializer, detail_only=True)
+    try:
+        refresh = RefreshToken(serializer.validated_data["refresh"])
+    except TokenError:
+        return Response(
+            {"detail": "Refresh token is invalid or expired."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if str(refresh.get("user_id")) != str(user.user_id):
+        return Response(
+            {"detail": "Refresh token does not belong to the authenticated user."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    refresh.blacklist()
+    return Response({"detail": "Logged out successfully."})
+
+
+@api_view(["DELETE"])
+@permission_classes([IsAuthenticated])
+def buyer_account_deactivate(request):
+    user = request.user
+    if user.role != get_user_model().Role.BUYER:
+        return Response(
+            {"detail": "Buyer access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    serializer = AccountDeactivationSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _validation_error_response(serializer, detail_only=True)
+    if not user.check_password(serializer.validated_data["password"]):
+        return Response(
+            {"detail": "Password is incorrect."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    return Response(status=status.HTTP_204_NO_CONTENT)
