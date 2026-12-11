@@ -1,0 +1,197 @@
+Accounts API
+============
+
+Base URL: /api/accounts/
+
+For authenticated requests, send:
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+
+-----------register account-----------
+POST /api/accounts/register/
+
+Request:
+{
+  "email": "customer@example.com",
+  "phone": "+1234567890",
+  "full_name": "Customer Name",
+  "role": "customer",
+  "password": "<password>",
+  "password_confirm": "<password>"
+}
+
+role must be "customer" or "merchant". full_name is optional.
+
+Successful request --- 201 Created
+{
+  "refresh": "<refresh-token>",
+  "access": "<access-token>",
+  "user": {
+    "id": 123,
+    "email": "customer@example.com",
+    "full_name": "Customer Name",
+    "role": "customer"
+  }
+}
+
+Other responses:
+400 Bad Request -- invalid or missing registration data. The response has
+{"detail": "<validation message>"}; password confirmation and password
+validation are included.
+409 Conflict -- email or phone already exists:
+{"detail": "An account with this email or phone already exists."}
+405 Method Not Allowed -- method other than POST.
+
+
+-----------login-----------
+POST /api/accounts/login/
+
+Request:
+{
+  "email": "customer@example.com",
+  "password": "<password>"
+}
+
+Successful request --- 200 OK
+{
+  "refresh": "<refresh-token>",
+  "access": "<access-token>",
+  "user": {
+    "id": 123,
+    "email": "customer@example.com",
+    "full_name": "Customer Name",
+    "role": "customer"
+  }
+}
+
+Other responses:
+400 Bad Request -- missing email or password:
+{"detail": "Email is required."}
+or
+{"detail": "Password is required."}
+401 Unauthorized -- credentials are incorrect:
+{"detail": "Invalid email or password."}
+405 Method Not Allowed -- method other than POST.
+
+
+-----------customer profile-----------
+GET /api/accounts/profile/
+
+Successful request --- 200 OK
+{
+  "user": {
+    "id": 123,
+    "email": "customer@example.com",
+    "full_name": "Customer Name",
+    "phone": "+1234567890",
+    "role": "customer"
+  }
+}
+
+Other responses:
+401 Unauthorized -- access token missing, invalid, or expired. For a missing
+token, typically:
+{"detail": "Authentication credentials were not provided."}
+403 Forbidden -- authenticated user is not a customer:
+{"detail": "Customer access required."}
+405 Method Not Allowed -- method other than GET or PATCH.
+
+
+-----------update customer profile-----------
+PATCH /api/accounts/profile/
+PATCH /api/accounts/update/
+
+Both routes update the authenticated customer's profile. Send one or more of
+these fields: full_name, email, phone. Other fields, including role, cannot be
+changed here.
+
+Request:
+{
+  "full_name": "Updated Customer Name",
+  "phone": "+19876543210"
+}
+
+Successful request --- 200 OK
+{
+  "user": {
+    "id": 123,
+    "email": "customer@example.com",
+    "full_name": "Updated Customer Name",
+    "phone": "+19876543210",
+    "role": "customer"
+  }
+}
+
+Other responses:
+400 Bad Request -- invalid profile data. Empty requests and unsupported
+fields return {"detail": "<validation message>"}; field validation errors
+are returned by field, for example:
+{"email": ["Enter a valid email address."]}
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- authenticated user is not a customer:
+{"detail": "Customer access required."}
+409 Conflict -- a concurrent database uniqueness conflict occurred:
+{"detail": "An account with this email or phone already exists."}
+405 Method Not Allowed -- method other than PATCH.
+
+
+-----------logout-----------
+POST /api/accounts/logout/
+
+Request:
+{
+  "refresh": "<refresh-token>"
+}
+
+Successful JWT request --- 200 OK
+{"detail": "Logged out successfully."}
+
+The refresh token is blacklisted. The access token remains valid until it
+expires, so the client should discard both tokens.
+
+Other responses:
+400 Bad Request -- refresh token missing:
+{"detail": "Refresh token is required."}
+400 Bad Request -- refresh token invalid or expired:
+{"detail": "Refresh token is invalid or expired."}
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- authenticated user is not a customer:
+{"detail": "Customer access required."}
+403 Forbidden -- refresh token belongs to another user:
+{"detail": "Refresh token does not belong to the authenticated user."}
+405 Method Not Allowed -- method other than POST.
+
+This view also accepts a Django session. Session-authenticated POST requests
+log out the session and return a 302 redirect to /api/accounts/login/.
+
+
+-----------deactivate customer account-----------
+DELETE /api/accounts/deactivate/
+
+Request:
+{
+  "password": "<current-password>"
+}
+
+Successful request --- 204 No Content
+No response body. The account is deactivated, not permanently deleted.
+
+Other responses:
+400 Bad Request -- password is missing:
+{"detail": "Password is required."}
+400 Bad Request -- password is incorrect:
+{"detail": "Password is incorrect."}
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- authenticated user is not a customer:
+{"detail": "Customer access required."}
+405 Method Not Allowed -- method other than DELETE.
+
+
+Notes
+=====
+- Registration and login are public. Profile, update, logout, and
+  deactivation require authentication.
+- Error details for malformed, invalid, or expired JWTs may vary.
+- Refresh-token revocation requires the SimpleJWT blacklist app to be
+  installed and its migrations applied.

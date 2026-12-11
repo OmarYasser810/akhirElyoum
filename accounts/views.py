@@ -15,8 +15,8 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from .serializers import (
     AccountDeactivationSerializer,
-    BuyerProfileResponseSerializer,
-    BuyerProfileUpdateSerializer,
+    CustomerProfileResponseSerializer,
+    CustomerProfileUpdateSerializer,
     LoginSerializer,
     RefreshTokenSerializer,
     RegisterSerializer,
@@ -24,8 +24,8 @@ from .serializers import (
 )
 
 
-def _buyer_profile_response(user):
-    return Response(BuyerProfileResponseSerializer({"user": user}).data)
+def _customer_profile_response(user):
+    return Response(CustomerProfileResponseSerializer({"user": user}).data)
 
 
 def _validation_error_response(serializer, *, detail_only=False):
@@ -117,22 +117,22 @@ def login_view(request):
 
 @api_view(["GET", "PATCH"])
 @permission_classes([IsAuthenticated])
-def buyer_profile_view(request):
+def customer_profile_view(request):
     user = request.user
-    if user.role != get_user_model().Role.BUYER:
+    if user.role != get_user_model().Role.CUSTOMER:
         return Response(
-            {"detail": "Buyer access required."},
+            {"detail": "Customer access required."},
             status=status.HTTP_403_FORBIDDEN,
         )
 
     if request.method == "PATCH":
-        return _update_buyer_profile(user, request.data)
+        return _update_customer_profile(user, request.data)
 
-    return _buyer_profile_response(user)
+    return _customer_profile_response(user)
 
 
-def _update_buyer_profile(user, data):
-    serializer = BuyerProfileUpdateSerializer(
+def _update_customer_profile(user, data):
+    serializer = CustomerProfileUpdateSerializer(
         user,
         data=data,
         partial=True,
@@ -148,19 +148,19 @@ def _update_buyer_profile(user, data):
             status=status.HTTP_409_CONFLICT,
         )
 
-    return _buyer_profile_response(user)
+    return _customer_profile_response(user)
 
 
 @api_view(["PATCH"])
 @permission_classes([IsAuthenticated])
 def account_update(request):
     user = request.user
-    if user.role != get_user_model().Role.BUYER:
+    if user.role != get_user_model().Role.CUSTOMER:
         return Response(
-            {"detail": "Buyer access required."},
+            {"detail": "Customer access required."},
             status=status.HTTP_403_FORBIDDEN,
         )
-    return _update_buyer_profile(user, request.data)
+    return _update_customer_profile(user, request.data)
 
 
 @api_view(["POST"])
@@ -172,9 +172,9 @@ def logout_view(request):
         return redirect("accounts_login")
 
     user = request.user
-    if user.role != get_user_model().Role.BUYER:
+    if user.role != get_user_model().Role.CUSTOMER:
         return Response(
-            {"detail": "Buyer access required."},
+            {"detail": "Customer access required."},
             status=status.HTTP_403_FORBIDDEN,
         )
 
@@ -201,11 +201,11 @@ def logout_view(request):
 
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
-def buyer_account_deactivate(request):
+def customer_account_deactivate(request):
     user = request.user
-    if user.role != get_user_model().Role.BUYER:
+    if user.role != get_user_model().Role.CUSTOMER:
         return Response(
-            {"detail": "Buyer access required."},
+            {"detail": "Customer access required."},
             status=status.HTTP_403_FORBIDDEN,
         )
 

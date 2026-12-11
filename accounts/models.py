@@ -37,7 +37,7 @@ class UserManager(BaseUserManager):
 
 class User(AbstractUser):
     class Role(models.TextChoices):
-        BUYER = "buyer", "Buyer"
+        CUSTOMER = "customer", "Customer"
         MERCHANT = "merchant", "Merchant"
         ADMIN = "admin", "Admin"
 
@@ -55,7 +55,7 @@ class User(AbstractUser):
     role = models.CharField(
         max_length=8,
         choices=Role.choices,
-        default=Role.BUYER,
+        default=Role.CUSTOMER,
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

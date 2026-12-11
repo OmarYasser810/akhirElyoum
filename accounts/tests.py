@@ -60,11 +60,11 @@ class AccountEndpointTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"detail": "Invalid email or password."})
 
-    def test_buyer_can_view_own_profile(self):
+    def test_customer_can_view_own_profile(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
 
-        response = client.get(reverse("buyer_profile"))
+        response = client.get(reverse("customer_profile"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -81,24 +81,24 @@ class AccountEndpointTests(TestCase):
         )
         self.assertNotIn("password", response.json()["user"])
 
-    def test_buyer_can_update_own_profile(self):
+    def test_customer_can_update_own_profile(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
 
         response = client.patch(
             reverse("account_update"),
-            {"full_name": "Updated Buyer", "phone": "+15550000000"},
+            {"full_name": "Updated Customer", "phone": "+15550000000"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["user"]["full_name"], "Updated Buyer")
+        self.assertEqual(response.json()["user"]["full_name"], "Updated Customer")
         self.assertEqual(response.json()["user"]["phone"], "+15550000000")
         self.user.refresh_from_db()
-        self.assertEqual(self.user.full_name, "Updated Buyer")
+        self.assertEqual(self.user.full_name, "Updated Customer")
         self.assertEqual(self.user.phone, "+15550000000")
 
-    def test_buyer_cannot_change_role_through_profile_update(self):
+    def test_customer_cannot_change_role_through_profile_update(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
 
@@ -110,23 +110,23 @@ class AccountEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.role, get_user_model().Role.BUYER)
+        self.assertEqual(self.user.role, get_user_model().Role.CUSTOMER)
 
     def test_account_update_api_requires_authentication(self):
         response = APIClient().patch(
             reverse("account_update"),
-            {"full_name": "Updated Buyer"},
+            {"full_name": "Updated Customer"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 401)
 
-    def test_buyer_profile_requires_authentication(self):
-        response = APIClient().get(reverse("buyer_profile"))
+    def test_customer_profile_requires_authentication(self):
+        response = APIClient().get(reverse("customer_profile"))
 
         self.assertEqual(response.status_code, 401)
 
-    def test_buyer_can_deactivate_account_with_password(self):
+    def test_customer_can_deactivate_account_with_password(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
 
@@ -140,7 +140,7 @@ class AccountEndpointTests(TestCase):
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
 
-    def test_buyer_cannot_deactivate_account_with_wrong_password(self):
+    def test_customer_cannot_deactivate_account_with_wrong_password(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
 
@@ -155,7 +155,7 @@ class AccountEndpointTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.is_active)
 
-    def test_buyer_can_logout_and_revoke_refresh_token(self):
+    def test_customer_can_logout_and_revoke_refresh_token(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
         refresh = RefreshToken.for_user(self.user)
@@ -174,7 +174,7 @@ class AccountEndpointTests(TestCase):
         with self.assertRaises(TokenError):
             RefreshToken(str(refresh))
 
-    def test_non_buyer_cannot_view_buyer_profile(self):
+    def test_non_customer_cannot_view_customer_profile(self):
         merchant = get_user_model().objects.create_user(
             email="merchant@example.com",
             phone="+30000000000",
@@ -184,10 +184,10 @@ class AccountEndpointTests(TestCase):
         client = APIClient()
         client.force_authenticate(user=merchant)
 
-        response = client.get(reverse("buyer_profile"))
+        response = client.get(reverse("customer_profile"))
 
         self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json(), {"detail": "Buyer access required."})
+        self.assertEqual(response.json(), {"detail": "Customer access required."})
 
     def test_registration_saves_selected_merchant_role(self):
         response = self.client.post(
@@ -213,7 +213,7 @@ class AccountEndpointTests(TestCase):
                 "email": " new@example.com ",
                 "phone": " +20000000000 ",
                 "full_name": "New User",
-                "role": "buyer",
+                "role": "customer",
                 "password": "AnotherStrongPassword123!",
                 "password_confirm": "AnotherStrongPassword123!",
             },
@@ -230,7 +230,7 @@ class AccountEndpointTests(TestCase):
                 "id": get_user_model().objects.get(email="new@example.com").user_id,
                 "email": "new@example.com",
                 "full_name": "New User",
-                "role": "buyer",
+                "role": "customer",
             },
         )
 
@@ -250,7 +250,7 @@ class AccountEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json(),
-            {"detail": "Choose either Buyer or Merchant."},
+            {"detail": "Choose either Customer or Merchant."},
         )
         self.assertFalse(
             get_user_model().objects.filter(email="admin@example.com").exists()
@@ -262,7 +262,7 @@ class AccountEndpointTests(TestCase):
             {
                 "email": "new@example.com",
                 "phone": self.user.phone,
-                "role": "buyer",
+                "role": "customer",
                 "password": "AnotherStrongPassword123!",
                 "password_confirm": "AnotherStrongPassword123!",
             },

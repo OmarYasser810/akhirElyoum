@@ -27,10 +27,10 @@ class RegisterSerializer(serializers.Serializer):
     )
     role = serializers.ChoiceField(
         choices=(
-            (get_user_model().Role.BUYER, "Buyer"),
+            (get_user_model().Role.CUSTOMER, "Customer"),
             (get_user_model().Role.MERCHANT, "Merchant"),
         ),
-        error_messages={"invalid_choice": "Choose either Buyer or Merchant."},
+        error_messages={"invalid_choice": "Choose either Customer or Merchant."},
     )
     password = serializers.CharField(
         write_only=True,
@@ -97,7 +97,7 @@ class ProfileUserSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "role")
 
 
-class BuyerProfileResponseSerializer(serializers.Serializer):
+class CustomerProfileResponseSerializer(serializers.Serializer):
     user = ProfileUserSerializer()
 
 
@@ -115,7 +115,7 @@ class TokenResponseSerializer(serializers.Serializer):
     user = TokenUserSerializer()
 
 
-class BuyerProfileUpdateSerializer(serializers.ModelSerializer):
+class CustomerProfileUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = get_user_model()
         fields = ("full_name", "email", "phone")
