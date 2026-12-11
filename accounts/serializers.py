@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from rest_framework import serializers
+from .models import Merchant
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -19,11 +20,14 @@ class RegisterSerializer(serializers.Serializer):
         },
     )
     full_name = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        default="",
+        required=True,
+        allow_blank=False,
         max_length=120,
-        error_messages={"invalid": "Full name must be a string."},
+        error_messages={
+            "required": "Full name is required.",
+            "blank": "Full name is required.",
+            "invalid": "Full name must be a string.",
+        },
     )
     role = serializers.ChoiceField(
         choices=(
@@ -99,6 +103,26 @@ class ProfileUserSerializer(serializers.ModelSerializer):
 
 class CustomerProfileResponseSerializer(serializers.Serializer):
     user = ProfileUserSerializer()
+
+
+class MerchantDetailsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Merchant
+        fields = (
+            "id",
+            "business_name",
+            "tax_number",
+            "status",
+            "rejection_reason",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        )
+
+
+class MerchantProfileResponseSerializer(serializers.Serializer):
+    user = ProfileUserSerializer()
+    merchant = MerchantDetailsSerializer()
 
 
 class TokenUserSerializer(serializers.ModelSerializer):

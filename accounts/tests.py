@@ -4,6 +4,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from .models import Merchant
 
 
 class AccountEndpointTests(TestCase):
@@ -126,6 +127,97 @@ class AccountEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 401)
 
+    def test_merchant_can_view_own_profile(self):
+        merchant_user = get_user_model().objects.create_user(
+            email="merchant@example.com",
+            phone="+30000000000",
+            password=self.password,
+            full_name="Test Merchant",
+            role=get_user_model().Role.MERCHANT,
+        )
+        merchant = Merchant.objects.create(
+            user=merchant_user,
+            business_name="Test Business",
+            tax_number="TAX-123",
+        )
+        client = APIClient()
+        client.force_authenticate(user=merchant_user)
+
+        response = client.get(reverse("merchant_profile"))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(
+            body["user"],
+            {
+                "id": merchant_user.user_id,
+                "email": merchant_user.email,
+                "full_name": merchant_user.full_name,
+                "phone": merchant_user.phone,
+                "role": merchant_user.role,
+            },
+        )
+        self.assertEqual(
+            {
+                key: body["merchant"][key]
+                for key in (
+                    "id",
+                    "business_name",
+                    "tax_number",
+                    "status",
+                    "rejection_reason",
+                    "reviewed_at",
+                )
+            },
+            {
+                "id": merchant.id,
+                "business_name": merchant.business_name,
+                "tax_number": merchant.tax_number,
+                "status": Merchant.Status.PENDING,
+                "rejection_reason": "",
+                "reviewed_at": None,
+            },
+        )
+        self.assertTrue(body["merchant"]["created_at"])
+        self.assertTrue(body["merchant"]["updated_at"])
+        self.assertNotIn("password", body["user"])
+
+    def test_merchant_profile_requires_authentication(self):
+        response = APIClient().get(reverse("merchant_profile"))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_customer_cannot_view_merchant_profile(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        response = client.get(reverse("merchant_profile"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Merchant access required."},
+        )
+
+    def test_merchant_without_profile_gets_not_found(self):
+        merchant_user = get_user_model().objects.create_user(
+            email="merchant@example.com",
+            phone="+30000000000",
+            password=self.password,
+            full_name="Test Merchant",
+            role=get_user_model().Role.MERCHANT,
+        )
+        client = APIClient()
+        client.force_authenticate(user=merchant_user)
+
+        response = client.get(reverse("merchant_profile"))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Merchant profile not found."},
+        )
+
     def test_customer_can_deactivate_account_with_password(self):
         client = APIClient()
         client.force_authenticate(user=self.user)
@@ -139,6 +231,32 @@ class AccountEndpointTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
+
+    def test_merchant_and_admin_can_deactivate_account(self):
+        for index, role in enumerate((
+            get_user_model().Role.MERCHANT,
+            get_user_model().Role.ADMIN,
+        )):
+            with self.subTest(role=role):
+                user = get_user_model().objects.create_user(
+                    email=f"{role}@example.com",
+                    phone=f"+3000000000{index}",
+                    password=self.password,
+                    full_name=f"Test {role.title()}",
+                    role=role,
+                )
+                client = APIClient()
+                client.force_authenticate(user=user)
+
+                response = client.delete(
+                    reverse("account_deactivate"),
+                    {"password": self.password},
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, 204)
+                user.refresh_from_db()
+                self.assertFalse(user.is_active)
 
     def test_customer_cannot_deactivate_account_with_wrong_password(self):
         client = APIClient()
@@ -174,11 +292,43 @@ class AccountEndpointTests(TestCase):
         with self.assertRaises(TokenError):
             RefreshToken(str(refresh))
 
+    def test_merchant_and_admin_can_logout_and_revoke_refresh_tokens(self):
+        for index, role in enumerate((
+            get_user_model().Role.MERCHANT,
+            get_user_model().Role.ADMIN,
+        )):
+            with self.subTest(role=role):
+                user = get_user_model().objects.create_user(
+                    email=f"{role}@example.com",
+                    phone=f"+4000000000{index}",
+                    password=self.password,
+                    full_name=f"Test {role.title()}",
+                    role=role,
+                )
+                client = APIClient()
+                client.force_authenticate(user=user)
+                refresh = RefreshToken.for_user(user)
+
+                response = client.post(
+                    reverse("accounts_logout"),
+                    {"refresh": str(refresh)},
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.json(),
+                    {"detail": "Logged out successfully."},
+                )
+                with self.assertRaises(TokenError):
+                    RefreshToken(str(refresh))
+
     def test_non_customer_cannot_view_customer_profile(self):
         merchant = get_user_model().objects.create_user(
             email="merchant@example.com",
             phone="+30000000000",
             password=self.password,
+            full_name="Test Merchant",
             role=get_user_model().Role.MERCHANT,
         )
         client = APIClient()
@@ -195,6 +345,7 @@ class AccountEndpointTests(TestCase):
             {
                 "email": "merchant@example.com",
                 "phone": "+30000000000",
+                "full_name": "Test Merchant",
                 "role": "merchant",
                 "password": "AnotherStrongPassword123!",
                 "password_confirm": "AnotherStrongPassword123!",
@@ -205,6 +356,46 @@ class AccountEndpointTests(TestCase):
         self.assertEqual(response.status_code, 201)
         merchant = get_user_model().objects.get(email="merchant@example.com")
         self.assertEqual(merchant.role, get_user_model().Role.MERCHANT)
+
+    def test_registration_requires_nonblank_full_name(self):
+        registration_data = {
+            "email": "new@example.com",
+            "phone": "+20000000000",
+            "role": "customer",
+            "password": "AnotherStrongPassword123!",
+            "password_confirm": "AnotherStrongPassword123!",
+        }
+
+        for full_name in (None, "   "):
+            with self.subTest(full_name=full_name):
+                data = registration_data.copy()
+                if full_name is not None:
+                    data["full_name"] = full_name
+
+                response = self.client.post(
+                    reverse("accounts_register"),
+                    data,
+                    content_type="application/json",
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json(),
+                    {"detail": "Full name is required."},
+                )
+                self.assertFalse(
+                    get_user_model().objects.filter(
+                        email="new@example.com"
+                    ).exists()
+                )
+
+    def test_user_manager_requires_nonblank_full_name(self):
+        with self.assertRaisesMessage(ValueError, "A full name is required."):
+            get_user_model().objects.create_user(
+                email="no-name@example.com",
+                phone="+80000000000",
+                password=self.password,
+            )
 
     def test_registration_returns_tokens_and_user_details(self):
         response = self.client.post(
@@ -240,6 +431,7 @@ class AccountEndpointTests(TestCase):
             {
                 "email": "admin@example.com",
                 "phone": "+40000000000",
+                "full_name": "Test Admin",
                 "role": "admin",
                 "password": "AnotherStrongPassword123!",
                 "password_confirm": "AnotherStrongPassword123!",
@@ -262,6 +454,7 @@ class AccountEndpointTests(TestCase):
             {
                 "email": "new@example.com",
                 "phone": self.user.phone,
+                "full_name": "New User",
                 "role": "customer",
                 "password": "AnotherStrongPassword123!",
                 "password_confirm": "AnotherStrongPassword123!",

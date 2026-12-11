@@ -13,11 +13,13 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from .models import Merchant
 from .serializers import (
     AccountDeactivationSerializer,
     CustomerProfileResponseSerializer,
     CustomerProfileUpdateSerializer,
     LoginSerializer,
+    MerchantProfileResponseSerializer,
     RefreshTokenSerializer,
     RegisterSerializer,
     TokenResponseSerializer,
@@ -131,6 +133,32 @@ def customer_profile_view(request):
     return _customer_profile_response(user)
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def merchant_profile_view(request):
+    user = request.user
+    if user.role != get_user_model().Role.MERCHANT:
+        return Response(
+            {"detail": "Merchant access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    try:
+        merchant = user.merchant_profile
+    except Merchant.DoesNotExist:
+        return Response(
+            {"detail": "Merchant profile not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    return Response(
+        MerchantProfileResponseSerializer({
+            "user": user,
+            "merchant": merchant,
+        }).data
+    )
+
+
 def _update_customer_profile(user, data):
     serializer = CustomerProfileUpdateSerializer(
         user,
@@ -172,12 +200,6 @@ def logout_view(request):
         return redirect("accounts_login")
 
     user = request.user
-    if user.role != get_user_model().Role.CUSTOMER:
-        return Response(
-            {"detail": "Customer access required."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     serializer = RefreshTokenSerializer(data=request.data)
     if not serializer.is_valid():
         return _validation_error_response(serializer, detail_only=True)
@@ -201,13 +223,8 @@ def logout_view(request):
 
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
-def customer_account_deactivate(request):
+def account_deactivate(request):
     user = request.user
-    if user.role != get_user_model().Role.CUSTOMER:
-        return Response(
-            {"detail": "Customer access required."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
 
     serializer = AccountDeactivationSerializer(data=request.data)
     if not serializer.is_valid():
