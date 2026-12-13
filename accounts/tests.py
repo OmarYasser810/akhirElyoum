@@ -17,6 +17,18 @@ class AccountEndpointTests(TestCase):
             full_name="Test User",
         )
 
+    def test_superuser_uses_staff_flag_without_admin_role(self):
+        user = get_user_model().objects.create_superuser(
+            email="superuser@example.com",
+            phone="+90000000000",
+            password=self.password,
+            full_name="Test Superuser",
+        )
+
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_superuser)
+        self.assertEqual(user.role, get_user_model().Role.CUSTOMER)
+
     def test_registration_only_accepts_post(self):
         response = self.client.get(reverse("accounts_register"))
 
@@ -232,10 +244,10 @@ class AccountEndpointTests(TestCase):
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
 
-    def test_merchant_and_admin_can_deactivate_account(self):
-        for index, role in enumerate((
-            get_user_model().Role.MERCHANT,
-            get_user_model().Role.ADMIN,
+    def test_merchant_and_staff_can_deactivate_account(self):
+        for index, (role, is_staff) in enumerate((
+            (get_user_model().Role.MERCHANT, False),
+            (get_user_model().Role.CUSTOMER, True),
         )):
             with self.subTest(role=role):
                 user = get_user_model().objects.create_user(
@@ -244,6 +256,7 @@ class AccountEndpointTests(TestCase):
                     password=self.password,
                     full_name=f"Test {role.title()}",
                     role=role,
+                    is_staff=is_staff,
                 )
                 client = APIClient()
                 client.force_authenticate(user=user)
@@ -292,10 +305,10 @@ class AccountEndpointTests(TestCase):
         with self.assertRaises(TokenError):
             RefreshToken(str(refresh))
 
-    def test_merchant_and_admin_can_logout_and_revoke_refresh_tokens(self):
-        for index, role in enumerate((
-            get_user_model().Role.MERCHANT,
-            get_user_model().Role.ADMIN,
+    def test_merchant_and_staff_can_logout_and_revoke_refresh_tokens(self):
+        for index, (role, is_staff) in enumerate((
+            (get_user_model().Role.MERCHANT, False),
+            (get_user_model().Role.CUSTOMER, True),
         )):
             with self.subTest(role=role):
                 user = get_user_model().objects.create_user(
@@ -304,6 +317,7 @@ class AccountEndpointTests(TestCase):
                     password=self.password,
                     full_name=f"Test {role.title()}",
                     role=role,
+                    is_staff=is_staff,
                 )
                 client = APIClient()
                 client.force_authenticate(user=user)
@@ -470,3 +484,86 @@ class AccountEndpointTests(TestCase):
         self.assertFalse(
             get_user_model().objects.filter(email="new@example.com").exists()
         )
+
+
+class MerchantApprovalEndpointTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.admin = user_model.objects.create_user(
+            email="admin@example.com",
+            phone="+60000000000",
+            password="StrongTestPassword123!",
+            full_name="Test Admin",
+            role=user_model.Role.CUSTOMER,
+            is_staff=True,
+        )
+        merchant_user = user_model.objects.create_user(
+            email="pending@example.com",
+            phone="+70000000000",
+            password="StrongTestPassword123!",
+            full_name="Pending Merchant",
+            role=user_model.Role.MERCHANT,
+        )
+        self.merchant = Merchant.objects.create(
+            user=merchant_user,
+            business_name="Pending Bakery",
+            tax_number="TAX-PENDING",
+            status=Merchant.Status.REJECTED,
+            rejection_reason="Needs review",
+        )
+        self.client = APIClient()
+
+    def test_admin_can_approve_merchant_and_clear_rejection(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            reverse(
+                "approve_merchant",
+                kwargs={"merchant_id": self.merchant.pk},
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.merchant.refresh_from_db()
+        self.assertEqual(self.merchant.status, Merchant.Status.APPROVED)
+        self.assertEqual(self.merchant.rejection_reason, "")
+        self.assertIsNotNone(self.merchant.reviewed_at)
+
+    def test_non_admin_cannot_approve_merchant(self):
+        customer = get_user_model().objects.create_user(
+            email="customer@example.com",
+            phone="+80000000000",
+            password="StrongTestPassword123!",
+            full_name="Test Customer",
+        )
+        self.client.force_authenticate(user=customer)
+
+        response = self.client.post(
+            reverse(
+                "approve_merchant",
+                kwargs={"merchant_id": self.merchant.pk},
+            )
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.merchant.refresh_from_db()
+        self.assertEqual(self.merchant.status, Merchant.Status.REJECTED)
+
+    def test_approval_returns_not_found_for_unknown_merchant(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            reverse("approve_merchant", kwargs={"merchant_id": 99999})
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_admin_can_list_pending_merchants(self):
+        self.merchant.status = Merchant.Status.PENDING
+        self.merchant.save(update_fields=["status"])
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.get(reverse("pending_merchants"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.data], [self.merchant.pk])

@@ -1,6 +1,7 @@
 from django.contrib.auth import authenticate, get_user_model, logout
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import (
@@ -19,6 +20,7 @@ from .serializers import (
     CustomerProfileResponseSerializer,
     CustomerProfileUpdateSerializer,
     LoginSerializer,
+    MerchantDetailsSerializer,
     MerchantProfileResponseSerializer,
     RefreshTokenSerializer,
     RegisterSerializer,
@@ -157,6 +159,49 @@ def merchant_profile_view(request):
             "merchant": merchant,
         }).data
     )
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def approve_merchant(request, merchant_id):
+    if not request.user.is_staff:
+        return Response(
+            {"detail": "Admin access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    try:
+        merchant = Merchant.objects.get(pk=merchant_id)
+    except Merchant.DoesNotExist:
+        return Response(
+            {"detail": "Merchant not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    if merchant.status != Merchant.Status.APPROVED:
+        merchant.status = Merchant.Status.APPROVED
+        merchant.rejection_reason = ""
+        merchant.reviewed_at = timezone.now()
+        merchant.save(
+            update_fields=("status", "rejection_reason", "reviewed_at")
+        )
+
+    return Response(MerchantDetailsSerializer(merchant).data)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def pending_merchants(request):
+    if not request.user.is_staff:
+        return Response(
+            {"detail": "Admin access required."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    merchants = Merchant.objects.filter(
+        status=Merchant.Status.PENDING,
+    ).order_by("created_at")
+    return Response(MerchantDetailsSerializer(merchants, many=True).data)
 
 
 def _update_customer_profile(user, data):
