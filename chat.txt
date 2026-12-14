@@ -1,0 +1,95 @@
+Week 2 | Backend Developer
+Independent work: Use Django REST Framework, PostgreSQL and Postman. Use sample prices or mock AI responses. Do not wait for the frontend or AI student.
+Task	Description
+Section A — Corrective tasks
+A1 — Secure credentials	Rotate the exposed database password and Django secret key. Use environment variables, disable debug outside development and remove exposed secrets from Git history.
+A2 — Clean the repository	Remove the virtual environment from Git. Add requirements.txt, .gitignore, .env.example and setup instructions.
+A3 — Create JSON APIs	Implement REST APIs for registration, login, profiles, merchants, categories and product management. Match the frontend API contract where possible.
+A4 — Validate products	Reject invalid prices, quantities and discount limits. Require expiration and reject expired listings.
+A5 — Merchant verification	Allow admins to approve or reject merchants. Block unverified or rejected merchants from publishing products.
+A6 — Fix tests	Run the existing tests. Fix incorrect URLs and failing tests.
+Section B — New tasks
+B1 — Order management	Create Order and OrderItem models. Customers view their own orders; merchants view only their own order items.
+B2 — Order statuses	Implement Pending, Confirmed, Completed and Cancelled. Check user permissions and allowed status changes.
+B3 — Inventory updates	Use database transactions to reserve stock and calculate totals on the server. Prevent overselling and expired purchases. Restore stock once on eligible cancellation.
+B4 — Geographic search (extra)	Store merchant coordinates. Find available products within 1–10 km and sort by distance.
+B5 — Merchant statistics (extra)	Return product counts, completed orders, sold quantities and revenue for the correct merchant.
+B6 — API tests and docs	Create Swagger docs or a Postman collection. Test valid and invalid requests, user permissions, expired stock and concurrent orders.
+Priority: Corrective tasks, B1–B3 and B6 come first. Integration is a separate assignment (pages 4–5). B4 and B5 are extra targets.
+Expected result: Secure JSON APIs, working orders and correct stock updates, tested independently.
+Submission: Push code and documentation to GitHub. Show the API tests. Report issues and contact your supervisor if you finish early.
+
+Week 2 | AI Engineer
+Independent work: Use synthetic data, local test images and Swagger/Postman. Do not wait for access to the backend database or frontend.
+Task	Description
+Section A — Corrective tasks
+A1 — Fix price increases	Make sure a listing price never increases as expiration approaches, even when demand changes. Respect the merchant price limits.
+A2 — Improve simulation	Add varied shopping hours, weekdays, categories, prices, stock levels and price sensitivity. Sales must not exceed available stock.
+A3 — Improve prediction	Compare Linear Regression, Decision Tree and Random Forest against a simple baseline. Investigate the small improvement in current results.
+A4 — Simplify training	Remove hardcoded dataset hashes, old results and fixed model choices that prevent retraining. Keep reproducible seeds and model metadata.
+A5 — Complete FastAPI	Expose the existing pricing and demand prediction functions through FastAPI. Test and document inputs and outputs.
+Section B — New tasks
+B1 — Optimize prices	Predict sales at different allowed prices. Select a price that balances expected revenue and unsold stock. Enforce discount limits and no price increases.
+B2 — Compare strategies	Compare fixed, linear, nonlinear, rule-based adaptive and ML-based pricing on the same simulated scenarios. Report revenue, sold and wasted quantities.
+B3 — Image classifier (extra)	Use a pretrained model. Predict product name, category and confidence. Test at least 30 images.
+B4 — Vision API (extra)	Create an image upload endpoint that returns predictions. Merchants must confirm quantity and expiration; do not claim food safety from photos.
+B5 — Automated tests	Test pricing, prediction, optimization and API endpoints. Include invalid inputs, expired and out-of-stock products.
+Priority: Complete corrective tasks, B1, B2 and B5 first. B3 and B4 are extra targets. Split training and testing by simulated listing; report MAE/RMSE and baseline results. Label all results as simulated.
+API endpoints: GET /health; POST /pricing/calculate; POST /pricing/predict-demand; POST /pricing/optimize. Extra: POST /vision/classify.
+Expected result: A tested pricing and prediction service with a working ML-based price optimizer.
+Submission: Push code, model files or training instructions, results and API documentation to GitHub. Show the working service. Contact your supervisor if you finish early.
+Separate assignment | Integration
+Owner: Backend developer
+Connect existing stable versions of the three projects. Do not make the other students wait. New Week 2 features can be integrated later.
+Step 1 — Run the projects locally
+Clone the three repositories into separate folders. Keep their GitHub repositories separate. Use a local integration branch for any changes.
+Component	How to run
+frontend/	Next.js — npm install, then npm run dev (example port 3000).
+backend/	Django — install requirements, configure PostgreSQL, run migrations, then python manage.py runserver 8000.
+ai-engine/	FastAPI — install requirements, then uvicorn main:app --port 8001 (adjust module name as needed).
+PostgreSQL	Start the database service (usual port 5432).
+Step 2 — Match the frontend API
+Read API-CONTRACT.md, services/config.ts, auth.service.ts, catalog.service.ts, merchant.service.ts and types/domain.ts. Use Django serializers to match the actual request and response fields. Confirm paths against the current source, not old documentation.
+Frontend route (relative to API base)	Purpose
+POST /accounts/login/	Login
+POST /accounts/register/	Registration
+GET /categories/	Categories
+GET /offers/	Marketplace products
+GET /offers/{id}/	Product details
+GET /merchant/inventory/	Merchant inventory
+POST /merchant/products/	Create product
+PATCH /merchant/products/{id}/	Edit product
+DELETE /merchant/products/{id}/	Remove product
+Step 3 — Configure the frontend
+Create .env.local in your local frontend copy. Check the actual config names before running. Allow the frontend origin in Django CORS settings.
+NEXT_PUBLIC_API_MODE=http
+NEXT_PUBLIC_AUTH_MODE=jwt
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api
+The frontend student continues using mock mode. Keep real JWT checks and server-side permissions in HTTP mode.
+
+Integration | AI service and testing
+Step 4 — Connect Django to FastAPI
+Create an AI service adapter in Django. Read AI_BASE_URL and USE_MOCK_AI from environment variables. Use the mock adapter until the real AI service is available. Handle timeouts and invalid responses.
+Example request: POST /pricing/calculate. Agree the final field names with the AI API contract.
+{ "product_id": 1, "base_price": 100,
+  "remaining_hours": 4, "total_hours": 8,
+  "min_discount": 0.30, "max_discount": 0.70,
+  "quantity": 20, "demand_score": 0.6, "gamma": 1.5 }
+Example response: current_price = 55.86 EGP, discount_percentage = 44.14, status = available. Django must validate the result, check expiration and stock, enforce the price limits and save the price in PostgreSQL.
+Step 5 — Keep each component independent
+Student	Independent mode
+Frontend	Mock JSON and Local Storage; switch to HTTP when testing Django.
+Backend	Use sample data and a mock AI adapter. Set USE_MOCK_AI=True during independent tests.
+AI	Use synthetic datasets and manual API requests. Run FastAPI separately.
+Never present mock responses as real AI results. Do not allow guests or unverified merchants to publish products through the real API.
+Step 6 — Test the integrated workflow
+1.	Log in with a test merchant account and verify that the merchant is approved.
+2.	Create a product in the frontend and send the request to Django.
+3.	Save the product in PostgreSQL and retrieve it through the REST API.
+4.	Use the mock or real AI adapter to calculate the discounted price.
+5.	Save the validated price and display it in the marketplace.
+6.	Record which steps work and which still use mock data.
+Priority: First complete login, product retrieval and product creation. Add real AI pricing when FastAPI is available. Orders, editing, deletion and dashboard integration can follow later.
+Step 7 — Extra tasks
+If the core integration works, connect order APIs and merchant dashboards. Optional: create Docker Compose configuration so the services can start with docker compose up --build.
+Submission: Submit a short integration README with the commands, environment variable names, API routes and a demo of the working flow. Never commit real secrets.

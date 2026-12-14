@@ -1,0 +1,19 @@
+1- Accounts
+
+a- Remove role admin and use isStaff and super_user instead
+b- Manage permissions
+c- Making merchants by default pending
+d- Allow isStaff = true to approave merchants
+g- Allow isStaff = true to view user accounts and suspend them if needed
+
+
+2- Products
+
+a- Startapp products
+b- Add categories and products model
+c- Allow isStaff = true to add and edit categories
+d- Allow merchants to add delete and update products
+g- Allow isStaff = true to hide or delete products that violates rules
+---path("api/merchant/inventory/", merchant_inventory, name="merchant_inventory")---
+
+Next --> Orders, Logs, Notifcation and Verification

@@ -1,0 +1,196 @@
+Products API
+============
+
+Base URL: /api/products/
+
+All product endpoints require authentication. Send:
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+
+-----------create product-----------
+POST /api/products/
+
+Only an approved merchant can create products. The category must already exist.
+
+Request:
+{
+  "category": 1,
+  "title": "Fresh apples",
+  "photo_url": "https://example.com/apples.jpg",
+  "base_price": "25.50",
+  "qty_available": 10,
+  "expires_at": "2026-12-15T20:00:00Z",
+  "gamma": "1.20"
+}
+
+photo_url may be blank. expires_at must be in the future. New products must
+have at least one item in stock. current_price is set to base_price; do not
+send it.
+
+Successful request --- 201 Created
+{
+  "item_id": 12,
+  "category": 1,
+  "title": "Fresh apples",
+  "photo_url": "https://example.com/apples.jpg",
+  "base_price": "25.50",
+  "current_price": "25.50",
+  "qty_available": 10,
+  "expires_at": "2026-12-15T20:00:00Z",
+  "gamma": "1.20"
+}
+
+Other responses:
+400 Bad Request -- invalid product fields, missing fields, or expiration is
+not in the future. Field validation errors are returned by field.
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- user is not a merchant, has no merchant profile, or is not
+approved:
+{"detail": "Merchant approval is required to manage products."}
+405 Method Not Allowed -- method other than POST.
+
+
+-----------manage product-----------
+PUT /api/products/{item_id}/
+PATCH /api/products/{item_id}/
+DELETE /api/products/{item_id}/
+
+Only the owning, approved merchant can update or delete a product. PUT
+requires the product fields; PATCH accepts one or more fields. current_price
+and item_id are read-only. A changed base_price cannot be lower than the
+current_price.
+
+Successful PUT or PATCH --- 200 OK
+Returns the product object shown in the create response.
+
+Successful DELETE --- 204 No Content
+No response body.
+
+Other responses:
+400 Bad Request -- invalid fields. Expiration must remain in the future.
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- user is not an approved merchant.
+404 Not Found -- product does not exist or is owned by another merchant:
+{"detail": "Product not found."}
+405 Method Not Allowed -- method other than PUT, PATCH, or DELETE.
+
+
+-----------merchant inventory-----------
+GET /api/merchant/inventory/
+
+Returns the authenticated merchant's products, ordered by expiration time.
+The response is a JSON array of product objects:
+[
+  {
+    "item_id": 12,
+    "category": 1,
+    "title": "Fresh apples",
+    "photo_url": "https://example.com/apples.jpg",
+    "base_price": "25.50",
+    "current_price": "25.50",
+    "qty_available": 10,
+    "expires_at": "2026-12-15T20:00:00Z",
+    "gamma": "1.20"
+  }
+]
+
+Other responses:
+401 Unauthorized -- access token missing, invalid, or expired.
+403 Forbidden -- authenticated user is not a merchant:
+{"detail": "Merchant access required."}
+404 Not Found -- merchant account has no merchant profile:
+{"detail": "Merchant profile not found."}
+405 Method Not Allowed -- method other than GET.
+
+
+-----------calculate AI price-----------
+POST /api/products/pricing/calculate/
+
+This is the Django endpoint called by the client. The product's current
+details are loaded from the database. Send the product ID and pricing inputs;
+do not send product prices, stock, gamma, or expiry hours because the server
+supplies those values.
+
+Request:
+{
+  "product_id": 12,
+  "min_discount": "0.300",
+  "max_discount": "0.700",
+  "demand_score": "0.600"
+}
+
+Discounts and demand_score must be between 0 and 1, and min_discount must not
+exceed max_discount.
+
+The Django service sends this request to the AI service:
+POST {AI_BASE_URL}/pricing/calculate
+Content-Type: application/json
+
+AI request body:
+{
+  "product_id": 12,
+  "base_price": 25.50,
+  "remaining_hours": 24.0,
+  "total_hours": 36.0,
+  "min_discount": 0.3,
+  "max_discount": 0.7,
+  "quantity": 10,
+  "demand_score": 0.6,
+  "gamma": 1.2
+}
+
+product_id, base_price, quantity, and gamma come from the stored product.
+total_hours is expires_at minus created_at; remaining_hours is expires_at
+minus the current time. Discount limits and demand_score come from the
+Django request. Decimal values are sent to the AI service as JSON numbers.
+
+Expected AI service response:
+{
+  "current_price": 15.12,
+  "discount_percentage": 40.71,
+  "status": "available"
+}
+
+The AI response must be JSON with a non-negative current_price, a
+discount_percentage between 0 and 100, and a non-empty status string. Django
+also checks that the price and discount remain within the requested limits.
+
+Successful request --- 200 OK
+{
+  "current_price": "55.86",
+  "discount_percentage": "44.14",
+  "status": "available",
+  "source": "ai"
+}
+
+source is "mock" when USE_MOCK_AI is enabled and "ai" when the real AI service
+is used. In mock mode, Django does not send an HTTP request to the AI service.
+AI_BASE_URL defaults to http://127.0.0.1:8001.
+
+Other responses:
+400 Bad Request -- invalid pricing inputs or the product has expired:
+{"detail": "Product has expired."}
+401 Unauthorized -- access token missing, invalid, or expired.
+404 Not Found -- product does not exist:
+{"detail": "Product not found."}
+405 Method Not Allowed -- method other than POST.
+502 Bad Gateway -- AI response is invalid or its price/discount is outside
+the requested discount limits.
+503 Service Unavailable -- AI pricing service cannot be reached.
+
+The product app currently calls only POST /pricing/calculate on the AI
+service. Other AI routes mentioned in project notes, such as /health,
+/pricing/predict-demand, /pricing/optimize, and /vision/classify, are not
+called by this app and their request/response contracts are not defined here.
+
+
+Notes
+=====
+- Product create, update, and delete operations require an approved merchant.
+- Product timestamps are stored internally; created_at is used for AI pricing
+  but is not included in the product response.
+- When the created_at migration is applied, existing products receive the
+  migration-time timestamp because their original listing time is unavailable.
+- Category management and public product listing endpoints are not currently
+  defined in this product API.

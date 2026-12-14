@@ -160,3 +160,6 @@ SIMPLE_JWT = {
     "USER_ID_FIELD": "user_id",
     "USER_ID_CLAIM": "user_id",
 }
+
+AI_BASE_URL = os.getenv("AI_BASE_URL", "http://127.0.0.1:8001")
+USE_MOCK_AI = os.getenv("USE_MOCK_AI", "true").lower() == "true"
