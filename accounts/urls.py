@@ -2,20 +2,40 @@ from django.urls import path
 from .views import (
     account_deactivate,
     account_update,
+    admin_deactivate_user,
+    admin_update_user,
+    admin_users,
     approve_merchant,
     customer_profile_view,
     login_view,
     logout_view,
     merchant_profile_view,
     pending_merchants,
+    reject_merchant,
     register_view,
 )
 
 urlpatterns = [
+    path("admin/users/", admin_users, name="admin_users"),
+    path(
+        "admin/users/<int:user_id>/",
+        admin_update_user,
+        name="admin_update_user",
+    ),
+    path(
+        "admin/users/<int:user_id>/deactivate/",
+        admin_deactivate_user,
+        name="admin_deactivate_user",
+    ),
     path(
         "admin/merchants/<int:merchant_id>/approve/",
         approve_merchant,
         name="approve_merchant",
+    ),
+    path(
+        "admin/merchants/<int:merchant_id>/reject/",
+        reject_merchant,
+        name="reject_merchant",
     ),
     path(
         "admin/merchants/pending/",
