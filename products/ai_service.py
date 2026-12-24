@@ -1,5 +1,4 @@
 import json
-import math
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -29,6 +28,10 @@ class InvalidProductLifetimeError(Exception):
     pass
 
 
+class InvalidProductPriceError(Exception):
+    pass
+
+
 def calculate_item_price(item, pricing_options):
     now = timezone.now()
     total_time = item.expires_at - item.created_at
@@ -40,6 +43,8 @@ def calculate_item_price(item, pricing_options):
         raise InvalidProductLifetimeError(
             "Product expiration must be after its listing time."
         )
+    if item.base_price <= 0:
+        raise InvalidProductPriceError("Product base price must be greater than zero.")
 
     payload = {
         "product_id": item.item_id,
@@ -50,7 +55,6 @@ def calculate_item_price(item, pricing_options):
         "max_discount": pricing_options["max_discount"],
         "quantity": item.qty_available,
         "demand_score": pricing_options["demand_score"],
-        "gamma": item.gamma,
     }
     return calculate_price(payload)
 
@@ -98,17 +102,16 @@ def _mock_calculate_price(payload):
     total_hours = Decimal(payload["total_hours"])
     min_discount = Decimal(payload["min_discount"])
     max_discount = Decimal(payload["max_discount"])
-    gamma = Decimal(payload["gamma"])
 
-    elapsed_fraction = float((total_hours - remaining_hours) / total_hours)
-    discount_fraction = float(min_discount) + (
-        float(max_discount - min_discount) * math.pow(elapsed_fraction, float(gamma))
+    elapsed_fraction = (total_hours - remaining_hours) / total_hours
+    discount_fraction = min_discount + (
+        (max_discount - min_discount) * elapsed_fraction
     )
-    current_price = (base_price * Decimal(str(1 - discount_fraction))).quantize(
+    current_price = (base_price * (1 - discount_fraction)).quantize(
         Decimal("0.01")
     )
     discount_percentage = (
-        (Decimal("1") - current_price / base_price) * Decimal("100")
+        (1 - current_price / base_price) * Decimal("100")
     ).quantize(Decimal("0.01"))
     return {
         "current_price": current_price,
@@ -125,7 +128,7 @@ def _validate_response(data, *, source):
     try:
         current_price = Decimal(str(data["current_price"]))
         discount_percentage = Decimal(str(data["discount_percentage"]))
-        status = data["status"]
+        response_status = data["status"]
     except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
         raise AIServiceResponseError(
             "The AI pricing service response is missing valid pricing fields."
@@ -136,8 +139,8 @@ def _validate_response(data, *, source):
         or current_price < 0
         or not discount_percentage.is_finite()
         or not Decimal("0") <= discount_percentage <= Decimal("100")
-        or not isinstance(status, str)
-        or not status.strip()
+        or not isinstance(response_status, str)
+        or not response_status.strip()
     ):
         raise AIServiceResponseError(
             "The AI pricing service returned invalid pricing values."
@@ -146,6 +149,6 @@ def _validate_response(data, *, source):
     return {
         "current_price": current_price,
         "discount_percentage": discount_percentage,
-        "status": status,
+        "status": response_status,
         "source": source,
     }

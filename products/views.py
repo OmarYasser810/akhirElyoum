@@ -1,6 +1,10 @@
+from decimal import Decimal
+
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import NotAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import Merchant, User
@@ -8,14 +12,22 @@ from .ai_service import (
     AIServiceResponseError,
     AIServiceUnavailable,
     InvalidProductLifetimeError,
+    InvalidProductPriceError,
     ProductExpiredError,
     calculate_item_price,
 )
 from .models import Item
-from .serializers import PricingCalculationSerializer, ProductSerializer
+from .serializers import (
+    MerchantProductSerializer,
+    ProductCatalogQuerySerializer,
+    PricingCalculationSerializer,
+    ProductSerializer,
+)
 
 
 def _approved_merchant(request):
+    if not request.user.is_authenticated:
+        raise NotAuthenticated()
     if request.user.role != User.Role.MERCHANT:
         return None, Response(
             {"detail": "Merchant access required."},
@@ -38,25 +50,64 @@ def _approved_merchant(request):
     return merchant, None
 
 
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def create_product(request):
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def product_list(request):
+    if request.method == "GET":
+        query_serializer = ProductCatalogQuerySerializer(
+            data=request.query_params,
+        )
+        query_serializer.is_valid(raise_exception=True)
+        filters = query_serializer.validated_data
+        products = Item.objects.filter(
+            qty_available__gt=0,
+            expires_at__gt=timezone.now(),
+        ).select_related("category")
+        if "category" in filters:
+            products = products.filter(category_id=filters["category"])
+        if filters.get("search"):
+            products = products.filter(title__icontains=filters["search"])
+        if "min_price" in filters:
+            products = products.filter(
+                current_price__gte=filters["min_price"],
+            )
+        if "max_price" in filters:
+            products = products.filter(
+                current_price__lte=filters["max_price"],
+            )
+        products = products.order_by(filters["ordering"])
+        return Response(ProductSerializer(products, many=True).data)
+
     merchant, error_response = _approved_merchant(request)
     if error_response is not None:
         return error_response
 
-    serializer = ProductSerializer(data=request.data)
+    serializer = MerchantProductSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     product = serializer.save(merchant=merchant)
     return Response(
-        ProductSerializer(product).data,
+        MerchantProductSerializer(product).data,
         status=status.HTTP_201_CREATED,
     )
 
 
-@api_view(["PUT", "PATCH", "DELETE"])
-@permission_classes([IsAuthenticated])
+@api_view(["GET", "PUT", "PATCH", "DELETE"])
+@permission_classes([AllowAny])
 def manage_product(request, item_id):
+    if request.method == "GET":
+        try:
+            product = Item.objects.select_related("category").get(
+                item_id=item_id,
+                qty_available__gt=0,
+                expires_at__gt=timezone.now(),
+            )
+        except Item.DoesNotExist:
+            return Response(
+                {"detail": "Product not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(ProductSerializer(product).data)
+
     merchant, error_response = _approved_merchant(request)
     if error_response is not None:
         return error_response
@@ -73,14 +124,14 @@ def manage_product(request, item_id):
         product.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    serializer = ProductSerializer(
+    serializer = MerchantProductSerializer(
         product,
         data=request.data,
         partial=request.method == "PATCH",
     )
     serializer.is_valid(raise_exception=True)
     product = serializer.save()
-    return Response(ProductSerializer(product).data)
+    return Response(MerchantProductSerializer(product).data)
 
 
 @api_view(["GET"])
@@ -101,10 +152,11 @@ def merchant_inventory(request):
         )
 
     products = Item.objects.filter(merchant=merchant).select_related("category")
-    return Response(ProductSerializer(products, many=True).data)
+    return Response(MerchantProductSerializer(products, many=True).data)
 
 
 @api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def calculate_ai_price(request):
     serializer = PricingCalculationSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -116,6 +168,33 @@ def calculate_ai_price(request):
         return Response(
             {"detail": "Product not found."},
             status=status.HTTP_404_NOT_FOUND,
+        )
+
+    if product.base_price <= 0:
+        return Response(
+            {"detail": "Product base price must be greater than zero."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    minimum_discount = pricing_options["min_discount"]
+    maximum_discount = pricing_options["max_discount"]
+    cost_price = product.cost_price or Decimal("0")
+    maximum_discount_without_loss = Decimal("1") - (
+        cost_price / product.base_price
+    )
+    pricing_options["max_discount"] = min(
+        maximum_discount,
+        maximum_discount_without_loss,
+    )
+    if pricing_options["max_discount"] < minimum_discount:
+        return Response(
+            {
+                "detail": (
+                    "The requested discount range would price the product "
+                    "below its cost."
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
@@ -130,6 +209,11 @@ def calculate_ai_price(request):
             {"detail": "Product expiration must be after its listing time."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    except InvalidProductPriceError:
+        return Response(
+            {"detail": "Product base price must be greater than zero."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     except AIServiceUnavailable:
         return Response(
             {"detail": "The AI pricing service is unavailable."},
@@ -141,10 +225,13 @@ def calculate_ai_price(request):
             status=status.HTTP_502_BAD_GATEWAY,
         )
 
-    minimum_price = product.base_price * (1 - pricing_options["max_discount"])
-    maximum_price = product.base_price * (1 - pricing_options["min_discount"])
-    minimum_percentage = pricing_options["min_discount"] * 100
-    maximum_percentage = pricing_options["max_discount"] * 100
+    minimum_price = max(
+        product.base_price * (1 - maximum_discount),
+        cost_price,
+    )
+    maximum_price = product.base_price * (1 - minimum_discount)
+    minimum_percentage = minimum_discount * 100
+    maximum_percentage = maximum_discount * 100
     if (
         not minimum_price <= result["current_price"] <= maximum_price
         or not minimum_percentage
