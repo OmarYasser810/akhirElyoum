@@ -232,6 +232,25 @@ class ProductEndpointTests(TestCase):
         self.assertEqual(negative_quantity.status_code, 400)
         self.assertIn("quantity", negative_quantity.json())
 
+    def test_new_product_rejects_zero_available_quantity(self):
+        self.client.force_authenticate(user=self.merchant_user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "category": self.category.pk,
+                "title": "Fresh Bread",
+                "cost_price": "5.00",
+                "base_price": "10.00",
+                "qty_available": 0,
+                "expires_at": (timezone.now() + timedelta(days=1)).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("qty_available", response.json())
+
     def test_product_requires_future_expiration(self):
         self.client.force_authenticate(user=self.merchant_user)
         payload = {
@@ -327,6 +346,26 @@ class ProductEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("min_discount", response.json())
 
+    def test_pricing_rejects_discounts_outside_zero_to_one(self):
+        product = self._product(self.merchant)
+        self.client.force_authenticate(user=self.merchant_user)
+
+        too_large = self.client.post(
+            reverse("calculate_ai_price"),
+            self._pricing_payload(product, max_discount="1.001"),
+            format="json",
+        )
+        negative = self.client.post(
+            reverse("calculate_ai_price"),
+            self._pricing_payload(product, min_discount="-0.001"),
+            format="json",
+        )
+
+        self.assertEqual(too_large.status_code, 400)
+        self.assertIn("max_discount", too_large.json())
+        self.assertEqual(negative.status_code, 400)
+        self.assertIn("min_discount", negative.json())
+
     def test_pricing_rejects_discounts_that_would_fall_below_cost(self):
         product = self._product(self.merchant, cost_price="8.00")
         self.client.force_authenticate(user=self.merchant_user)
@@ -357,7 +396,7 @@ class ProductEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(
             Decimal(response.json()["current_price"]),
-            product.cost_price,
+            Decimal("8.00"),
         )
 
     def test_pricing_rejects_expired_products(self):

@@ -150,14 +150,31 @@ These endpoints require an authenticated staff or superuser account. Rejection r
 
 | Method | Endpoint | Access | Purpose |
 |---|---|---|---|
+| `GET` | `/api/products/` | Public | List in-stock, unexpired products |
+| `GET` | `/api/products/<item_id>/` | Public | View an in-stock, unexpired product |
 | `POST` | `/api/products/` | Approved merchant | Create a product |
 | `PUT`, `PATCH`, `DELETE` | `/api/products/<item_id>/` | Product-owning approved merchant | Replace, update, or delete a product |
-| `GET` | `/api/merchant/inventory/` | Merchant | List the current merchant's products |
+| `GET` | `/api/products/merchant/inventory/` | Merchant | List the current merchant's products |
 | `POST` | `/api/products/pricing/calculate/` | Authenticated | Calculate a product's price |
 
-Product creation requires `category`, `title`, `base_price`, `qty_available`, `expires_at`, and `gamma`. `photo_url` is optional. The category must already exist.
+Product creation requires `category`, `title`, `cost_price`, `base_price`, `qty_available`, and `expires_at`. `cost_price` must be non-negative, `base_price` must be positive, and neither the base nor current price can fall below the cost. Cost is only returned in merchant inventory and management responses. Existing products may have no cost recorded until the merchant sets it. New products require `qty_available` of at least 1; `quantity` and `demand_score` are optional, and quantities cannot be negative. The category must already exist. The current price is initialized to the base price, and demand is returned as a derived `none`, `low`, `medium`, or `high` label.
 
-The pricing endpoint accepts `product_id`, `min_discount`, `max_discount`, and `demand_score`. Discount values and demand score are decimals from `0` to `1`; `min_discount` must not exceed `max_discount`. When `USE_MOCK_AI=false`, the application sends a request to `<AI_BASE_URL>/pricing/calculate`.
+The product catalog accepts optional `category` (category ID), `search` (title text), `min_price`, and `max_price` query parameters. Use `ordering=expires_at`, `-expires_at`, `current_price`, or `-current_price` to order by expiry or current price. Prices are filtered against `current_price`.
+
+The pricing endpoint accepts `product_id`, `min_discount`, `max_discount`, and `demand_score`. Discount values and demand score are decimals from `0` to `1`; `min_discount` must not exceed `max_discount`. Discounts that would reduce the price below the merchant's cost are rejected. Expired products cannot be priced. When `USE_MOCK_AI=false`, the application sends a request to `<AI_BASE_URL>/pricing/calculate`.
+
+### Orders
+
+| Method | Endpoint | Access | Purpose |
+|---|---|---|---|
+| `POST` | `/api/orders/` | Customer | Create an order and reserve stock |
+| `GET` | `/api/orders/` | Customer | List the current customer's orders |
+| `GET` | `/api/orders/<order_id>/` | Owning customer | View an order and its items |
+| `POST` | `/api/orders/<order_id>/cancel/` | Owning customer | Cancel pending items and restore stock |
+| `GET` | `/api/orders/merchant/items/` | Merchant | View only the merchant's order items |
+| `PATCH` | `/api/orders/items/<order_item_id>/status/` | Approved owning merchant | Update an item's fulfillment status |
+
+Create orders with `{"items": [{"product_id": 1, "quantity": 2}]}`. The server checks stock and expiration, reserves stock transactionally, and calculates line and order totals using current product prices. Orders may contain products from multiple merchants. Merchants update only their own items: `pending` can become `confirmed` or `cancelled`; `confirmed` can become `completed` or `cancelled`. Customers may cancel only while no item has been confirmed or completed. Cancelled items restore stock once. The order status summarizes the item statuses.
 
 ### Example: register a customer
 

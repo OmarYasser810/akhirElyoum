@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -19,8 +21,8 @@ from .ai_service import (
 from .models import Item
 from .serializers import (
     MerchantProductSerializer,
-    ProductCatalogQuerySerializer,
     PricingCalculationSerializer,
+    ProductCatalogQuerySerializer,
     ProductSerializer,
 )
 
@@ -113,24 +115,33 @@ def manage_product(request, item_id):
         return error_response
 
     try:
-        product = Item.objects.get(item_id=item_id, merchant=merchant)
+        with transaction.atomic():
+            product = Item.objects.select_for_update().get(
+                item_id=item_id,
+                merchant=merchant,
+            )
+            if request.method == "DELETE":
+                product.delete()
+                return Response(status=status.HTTP_204_NO_CONTENT)
+
+            serializer = MerchantProductSerializer(
+                product,
+                data=request.data,
+                partial=request.method == "PATCH",
+            )
+            serializer.is_valid(raise_exception=True)
+            product = serializer.save()
     except Item.DoesNotExist:
         return Response(
             {"detail": "Product not found."},
             status=status.HTTP_404_NOT_FOUND,
         )
+    except ProtectedError:
+        return Response(
+            {"detail": "Products in existing orders cannot be deleted."},
+            status=status.HTTP_409_CONFLICT,
+        )
 
-    if request.method == "DELETE":
-        product.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-    serializer = MerchantProductSerializer(
-        product,
-        data=request.data,
-        partial=request.method == "PATCH",
-    )
-    serializer.is_valid(raise_exception=True)
-    product = serializer.save()
     return Response(MerchantProductSerializer(product).data)
 
 
@@ -239,7 +250,11 @@ def calculate_ai_price(request):
         <= maximum_percentage
     ):
         return Response(
-            {"detail": "The calculated price is outside the allowed discount limits."},
+            {
+                "detail": (
+                    "The calculated price is outside the allowed discount limits."
+                )
+            },
             status=status.HTTP_502_BAD_GATEWAY,
         )
 

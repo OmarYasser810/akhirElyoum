@@ -123,7 +123,9 @@ def _mock_calculate_price(payload):
 
 def _validate_response(data, *, source):
     if not isinstance(data, dict):
-        raise AIServiceResponseError("The AI pricing service returned an invalid response.")
+        raise AIServiceResponseError(
+            "The AI pricing service returned an invalid response."
+        )
 
     try:
         current_price = Decimal(str(data["current_price"]))
